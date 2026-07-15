@@ -44,6 +44,26 @@ export interface SubAgentPathMatch {
 }
 
 /**
+ * Build the nested pathname used to route an external HTTP/WS request from a
+ * parent DO to one of its sub-agents.
+ *
+ * The returned path has the shape:
+ *   /sub/{child-class-kebab}/{child-name}{original-path}
+ *
+ * Query string and hash are intentionally excluded here; callers typically
+ * rewrite only the pathname on an existing URL so all other components are
+ * preserved.
+ */
+export function buildSubAgentPath(
+  childClass: string,
+  childName: string,
+  path = "/"
+): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `/${SUB_PREFIX}/${camelCaseToKebabCase(childClass)}/${encodeURIComponent(childName)}${normalizedPath === "/" ? "" : normalizedPath}`;
+}
+
+/**
  * Parse a URL and extract the first `/sub/{class}/{name}` segment,
  * if any. Recursive nesting is handled naturally: callers parse one
  * level at a time; the child then parses its own URL (which still
@@ -256,6 +276,10 @@ interface SubAgentInvokeEndpoint {
   ): Promise<unknown>;
 }
 
+interface SubAgentFetchParent {
+  fetch(req: Request): Promise<Response>;
+}
+
 /**
  * Get a typed RPC stub for a sub-agent from outside the parent DO.
  *
@@ -265,8 +289,9 @@ interface SubAgentInvokeEndpoint {
  * hibernation — no cached references to go stale.
  *
  * Limitations:
- *   - RPC methods only. `.fetch()` is not supported (will throw).
- *     Use `routeSubAgentRequest` for external HTTP/WS.
+ *   - RPC methods plus a parent-mediated `.fetch(request)` bridge for
+ *     external HTTP/WS. The bridge rewrites the pathname to the nested
+ *     `/sub/{child}/{name}` form and delegates through the parent.
  *   - Arguments and return values must be structured-cloneable,
  *     same as any DO RPC call.
  *   - Does not run `onBeforeSubAgent` on the parent — analogous to
@@ -315,15 +340,19 @@ export async function getSubAgentByName<T extends Agent>(
         // `_cf_invokeSubAgent` calls that fail with "Method not found".
         if (isInternalJsStubProp(prop)) return undefined;
         if (typeof prop !== "string") return undefined;
-        // `.fetch` gets a dedicated error so users who try to use
-        // the stub for HTTP/WS get a helpful pointer.
+        // `.fetch` bridges external HTTP/WS through the parent by rewriting
+        // the request pathname to the nested `/sub/{class}/{name}` shape the
+        // parent already understands.
         if (prop === "fetch") {
-          return () => {
-            throw new Error(
-              `getSubAgentByName returns an RPC-only stub — .fetch() is ` +
-                `not supported. Use routeSubAgentRequest() or the ` +
-                `/agents/{parent}/{name}/sub/{child}/{name} URL for ` +
-                `external HTTP/WS routing.`
+          return async (request: Request) => {
+            const rewritten = new URL(request.url);
+            rewritten.pathname = buildSubAgentPath(
+              className,
+              name,
+              rewritten.pathname
+            );
+            return (parent as SubAgentFetchParent).fetch(
+              new Request(rewritten, request)
             );
           };
         }
