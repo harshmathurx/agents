@@ -13,6 +13,7 @@ export {
   routeSubAgentRequest,
   getSubAgentByName,
   parseSubAgentPath,
+  buildSubAgentPath,
   SUB_PREFIX
 } from "./sub-routing";
 export type { SubAgentPathMatch } from "./sub-routing";

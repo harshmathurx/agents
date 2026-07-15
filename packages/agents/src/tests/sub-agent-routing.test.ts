@@ -69,20 +69,31 @@ describe("sub-agent routing — routeAgentRequest + /sub/... URLs", () => {
     expect(names.includes(b)).toBe(true);
   });
 
-  it("getSubAgentByName refuses .fetch() with a pointer at routeSubAgentRequest", async () => {
+  it("getSubAgentByName .fetch() reaches the child over parent-mediated HTTP routing", async () => {
     const parent = uniqueName();
     const child = uniqueName();
+    const workflowId = `stub-fetch-wf-${Math.random().toString(36).slice(2)}`;
 
-    const parentStub = await getAgentByName(env.TestSubAgentParent, parent);
+    const parentStub = await getAgentByName(env.TestWorkflowAgent, parent);
+    await parentStub.runSubAgentApprovalWorkflowTest(child, workflowId, {
+      taskId: `stub-fetch-task-${child}`
+    });
+
     const childStub = (await getSubAgentByName(
       parentStub,
-      CounterSubAgentShim,
+      WorkflowSubAgentShim,
       child
     )) as unknown as { fetch(r: Request): Promise<Response> };
 
-    expect(() => childStub.fetch(new Request("http://x/"))).toThrow(
-      /routeSubAgentRequest/
+    const response = await childStub.fetch(
+      new Request(`http://x/anything?workflowId=${workflowId}`)
     );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      facet: child,
+      isFacet: true,
+      workflowStatus: expect.any(String)
+    });
   });
 
   it("getSubAgentByName proxy is await-safe (thenable guard)", async () => {
@@ -445,6 +456,10 @@ type CounterSubAgentInterface = Agent & {
   get(id: string): Promise<number>;
 };
 
+type WorkflowSubAgentInterface = Agent & {
+  fetch(request: Request): Promise<Response>;
+};
+
 // Named function declarations get their `name` from the identifier
 // automatically — that's what `getSubAgentByName` reads to look up
 // `ctx.exports` on the server. The structural Agent shape is
@@ -454,3 +469,9 @@ function CounterSubAgent(): CounterSubAgentInterface {
 }
 const CounterSubAgentShim =
   CounterSubAgent as unknown as new () => CounterSubAgentInterface;
+
+function TestWorkflowSubAgent(): WorkflowSubAgentInterface {
+  throw new Error("WorkflowSubAgentShim is a typing shim only");
+}
+const WorkflowSubAgentShim =
+  TestWorkflowSubAgent as unknown as new () => WorkflowSubAgentInterface;

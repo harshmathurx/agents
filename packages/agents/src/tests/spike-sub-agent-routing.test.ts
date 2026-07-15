@@ -439,7 +439,7 @@ describe("Spike: sub-agent routing via facet Fetcher", () => {
       }
     });
 
-    it(".fetch() is rejected with a helpful error pointing at routeSubAgentRequest", async () => {
+    it(".fetch() bridges through the parent and reaches the child HTTP handler", async () => {
       const parent = uniqueName();
       const child = uniqueName();
 
@@ -452,9 +452,13 @@ describe("Spike: sub-agent routing via facet Fetcher", () => {
         fetch(req: Request): Promise<Response>;
       };
 
-      expect(() => childStub.fetch(new Request("http://x/anything"))).toThrow(
-        /routeSubAgentRequest/
-      );
+      const response = await childStub.fetch(new Request("http://x/anything"));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        kind: "child-http",
+        child,
+        path: "/anything"
+      });
     });
   });
 });
